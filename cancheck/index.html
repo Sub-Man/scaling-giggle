@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Can Check</title>
+<meta name="claude:search" content="A phone-friendly food storage can checker. Snap photos of a #10 can's label and its date code, and Claude reads what is inside, decodes the date, and gives a keep, use soon, or toss verdict. Keeps a running list of checked cans on the device. Similar to a pantry inventory or food shelf-life scanner.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#e2dfd6;--keep:#1f8a4c;--soon:#c27c0e;--toss:#c0392b;--unsure:#5b6b7a}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--ink:#f1efe8;--mute:#a09e95;--line:#33322e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:16px max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main{max-width:560px;margin:0 auto}
+h1{font-size:24px;margin:4px 0 2px}
+p.sub{color:var(--mute);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+button,label.btn{display:block;width:100%;padding:16px;border-radius:14px;border:0;background:var(--ink);color:var(--bg);font:600 18px system-ui;text-align:center;cursor:pointer}
+button.sec,label.sec{background:transparent;color:var(--ink);border:1.5px solid var(--line);font-size:15px;padding:12px;margin-top:10px}
+button:disabled{opacity:.5}
+input[type=file]{display:none}
+input[type=text]{width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:16px system-ui;margin-top:8px}
+.thumbs{display:flex;gap:8px;margin:12px 0 0;flex-wrap:wrap}
+.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.verdict{border-radius:14px;padding:14px;color:#fff;font-weight:700;font-size:22px;text-align:center;margin-bottom:12px}
+.v-keep{background:var(--keep)}.v-soon{background:var(--soon)}.v-toss{background:var(--toss)}.v-unsure{background:var(--unsure)}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px}
+dt{color:var(--mute)}dd{margin:0}
+.hint{color:var(--mute);font-size:14px;margin-top:8px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.row .t{flex:1;min-width:0}.row .t small{display:block;color:var(--mute)}
+.x{background:none;border:0;color:var(--mute);width:auto;padding:6px;font-size:18px}
+#err{color:var(--toss);margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Can Check</h1>
+<p class="sub">Photograph the label and the date code. Get a keep or toss call.</p>
+
+<div class="card" id="capture">
+  <label class="btn" for="cam">📷 Take photo of can</label>
+  <input id="cam" type="file" accept="image/*" capture="environment">
+  <label class="btn sec" for="pick">Choose from photos</label>
+  <input id="pick" type="file" accept="image/*" multiple>
+  <div class="hint">Tip: one photo of the label, and one of the lid or bottom where the date is stamped. Add as many as you need.</div>
+  <div class="thumbs" id="thumbs"></div>
+  <input type="text" id="note" placeholder="Optional: type the date or notes (e.g. 'best by 03/2031', 'dented')">
+  <button id="go" style="margin-top:12px" disabled>Check this can</button>
+  <button class="sec" id="reset" style="display:none">Clear photos</button>
+  <div id="err"></div>
+</div>
+
+<div class="card" id="result" style="display:none"></div>
+
+<div class="card" id="listcard" style="display:none">
+  <strong>Checked cans</strong>
+  <div id="list"></div>
+</div>
+<div class="hint">Cautious guidance only. Never eat from bulging, leaking, rusted-through, or badly dented cans, or anything that smells or looks off, whatever the date says.</div>
+</main>
+<script>
+const KEY='cancheck.v1';
+let photos=[]; // {blob,url}
+let sample=null, canImages=false;
+const $=id=>document.getElementById(id);
+const load=()=>{try{return JSON.parse(localStorage.getItem(KEY))||[]}catch(e){return[]}};
+const save=l=>{try{localStorage.setItem(KEY,JSON.stringify(l))}catch(e){}};
+
+(async()=>{
+  try{sample=await claude.use('sample'); if(sample){canImages=!!(await sample.limits()).images}}catch(e){}
+  if(!sample||!canImages){$('err').textContent='Photo reading is not available in this view. Open the page in the Claude app.'}
+  update();
+})();
+
+function shrink(file){return new Promise((res,rej)=>{
+  const img=new Image(),u=URL.createObjectURL(file);
+  img.onload=()=>{const m=1600,s=Math.min(1,m/Math.max(img.width,img.height));
+    const c=document.createElement('canvas');c.width=img.width*s;c.height=img.height*s;
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+    c.toBlob(b=>b?res(b):rej(new Error('image')),'image/jpeg',.85)};
+  img.onerror=()=>rej(new Error('Could not read that photo'));img.src=u})}
+
+async function add(files){
+  for(const f of files){try{const b=await shrink(f);photos.push({blob:b,url:URL.createObjectURL(b)})}catch(e){$('err').textContent=e.message}}
+  update();
+}
+$('cam').onchange=e=>{add([...e.target.files]);e.target.value=''};
+$('pick').onchange=e=>{add([...e.target.files]);e.target.value=''};
+$('reset').onclick=()=>{photos.forEach(p=>URL.revokeObjectURL(p.url));photos=[];$('result').style.display='none';update()};
+
+function update(){
+  $('thumbs').innerHTML='';
+  photos.forEach(p=>{const i=document.createElement('img');i.src=p.url;$('thumbs').appendChild(i)});
+  $('go').disabled=!(sample&&canImages&&photos.length);
+  $('reset').style.display=photos.length?'block':'none';
+  renderList();
+}
+
+const COLORS={keep:'keep',use_soon:'soon',toss:'toss',unsure:'unsure'};
+const LABELS={keep:'KEEP',use_soon:'USE SOON',toss:'TOSS',unsure:'NOT SURE'};
+
+$('go').onclick=async()=>{
+  $('err').textContent='';$('go').disabled=true;$('go').textContent='Reading can…';
+  const today=new Date().toISOString().slice(0,10);
+  const prompt=`You are a careful food-storage expert checking a #10 can (long-term storage food, e.g. freeze-dried, dehydrated, or canned goods). Photos are attached: label and/or lid/bottom date code. Today is ${today}. User note: "${$('note').value.replace(/"/g,"'")}".
+Tasks: identify what food is inside and the brand; find any printed date (best by, packed, canned, or a manufacturer code) and decode it if you can (many brands use Julian-date or letter codes; say how confident you are); estimate how long this specific food in this specific packaging typically stays good unopened (e.g. freeze-dried fruit/veg 20-25 yr, dehydrated 8-15 yr, wheat/rice/beans 20-30 yr, powdered milk 10-15 yr, oils/fats/whole-grain flour much shorter, regular canned goods 2-5 yr quality, longer for safety); check photos for visible damage (bulging, rust, leaks, deep dents on seams, corrosion). Lean cautious. Never claim certainty about safety. If no date is readable, verdict is "unsure" and say what to look for.
+Return ONLY JSON: {"food":string,"brand":string|null,"date_found":string|null,"date_meaning":"packed"|"best_by"|"unknown","date_iso":string|null,"date_confidence":"high"|"medium"|"low"|"none","shelf_life_years":string,"damage":string[],"verdict":"keep"|"use_soon"|"toss"|"unsure","reason":string,"advice":string}. Keep reason and advice to 1-2 short sentences each.`;
+  try{
+    const r=await sample.json(prompt,{images:photos.map(p=>p.blob),modelTier:'default',cache:false});
+    const rec=Object.assign({id:Date.now(),checked:today},r);
+    show(rec);
+    const l=load();l.unshift({id:rec.id,food:rec.food,brand:rec.brand,verdict:rec.verdict,date:rec.date_found,checked:today,reason:rec.reason});save(l.slice(0,300));
+  }catch(e){$('err').textContent=(e&&e.code==='not_granted')?'Permission needed to read photos.':'Could not check that can: '+((e&&e.message)||'try again')}
+  $('go').textContent='Check this can';update();
+};
+
+function show(r){
+  const c=$('result');c.style.display='block';c.textContent='';
+  const v=document.createElement('div');v.className='verdict v-'+(COLORS[r.verdict]||'unsure');v.textContent=LABELS[r.verdict]||'NOT SURE';c.appendChild(v);
+  const dl=document.createElement('dl');
+  const add=(k,val)=>{if(val==null||val==='')return;const a=document.createElement('dt');a.textContent=k;const b=document.createElement('dd');b.textContent=val;dl.append(a,b)};
+  add('Food',[r.brand,r.food].filter(Boolean).join(' · '));
+  add('Date',r.date_found?`${r.date_found} (${(r.date_meaning||'').replace('_',' ')}, ${r.date_confidence} confidence)`:'none readable');
+  add('Typical life',r.shelf_life_years);
+  if(r.damage&&r.damage.length)add('Damage',r.damage.join(', '));
+  add('Why',r.reason);add('Tip',r.advice);
+  c.appendChild(dl);
+  const b=document.createElement('button');b.className='sec';b.textContent='Next can';b.onclick=()=>{$('reset').click();$('note').value='';window.scrollTo(0,0)};c.appendChild(b);
+  c.scrollIntoView({behavior:'smooth'});
+}
+
+function renderList(){
+  const l=load();$('listcard').style.display=l.length?'block':'none';
+  const box=$('list');box.textContent='';
+  l.forEach(it=>{
+    const row=document.createElement('div');row.className='row';
+    const d=document.createElement('span');d.className='dot';d.style.background=`var(--${COLORS[it.verdict]||'unsure'})`;
+    const t=document.createElement('div');t.className='t';t.textContent=[it.brand,it.food].filter(Boolean).join(' · ')||'Unknown';
+    const s=document.createElement('small');s.textContent=`${LABELS[it.verdict]||'NOT SURE'} · ${it.date||'no date'}`;t.appendChild(s);
+    const x=document.createElement('button');x.className='x';x.textContent='✕';x.setAttribute('aria-label','Remove');
+    x.onclick=()=>{save(load().filter(i=>i.id!==it.id));renderList()};
+    row.append(d,t,x);box.appendChild(row);
+  });
+}
+renderList();
+</script>
+</body>
+</html>
