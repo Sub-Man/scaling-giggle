@@ -1,7 +1,7 @@
 const ROAD_RELEVANT = /winter|ice|snow|blizzard|freez|wind|avalanche/i;
 
 export function alertsUrl(lat, lon) {
-  return `https://api.weather.gov/alerts/active?point=${lat},${lon}`;
+  return `https://api.weather.gov/alerts/active?point=${Number(lat.toFixed(4))},${Number(lon.toFixed(4))}`;
 }
 
 /** Returns Alert[] = { event, headline, severity } active at arrivalMs. */
@@ -19,7 +19,7 @@ export function alertsActiveAt(geojson, arrivalMs) {
 
 export async function fetchAlerts(stop, fetchFn = fetch) {
   const res = await fetchFn(alertsUrl(stop.lat, stop.lon), { headers: { Accept: 'application/geo+json' } });
-  if (res.status === 404 || res.status === 400) return { type: 'FeatureCollection', features: [] };
+  if (res.status === 404) return { type: 'FeatureCollection', features: [] };
   if (!res.ok) throw new Error(`Alerts request failed (${res.status})`);
   return res.json();
 }

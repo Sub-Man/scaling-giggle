@@ -8,9 +8,11 @@ const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Keeps successive Nominatim calls at least MIN_GAP_MS apart. */
 async function throttle({ sleep = realSleep, now = Date.now } = {}) {
-  const wait = lastCall + MIN_GAP_MS - now();
+  // Reserve the next slot before sleeping so concurrent callers queue up instead of firing together.
+  const slot = Math.max(now(), lastCall + MIN_GAP_MS);
+  lastCall = slot;
+  const wait = slot - now();
   if (wait > 0) await sleep(wait);
-  lastCall = now() + Math.max(0, wait);
 }
 
 /** Place = { name, lat, lon } */
@@ -70,7 +72,12 @@ export function parseOsrm(json) {
 export async function fetchRoute(from, to, fetchFn = fetch) {
   let res;
   try { res = await fetchFn(osrmUrl(from, to)); } catch { throw new RouteError('Routing service unreachable'); }
-  if (!res.ok) throw new RouteError(`Routing service error (${res.status})`);
+  if (!res.ok) {
+    // The public OSRM server answers an unroutable pair with HTTP 400 and { code: 'NoRoute' }.
+    const body = await res.json().catch(() => null);
+    if (body?.code === 'NoRoute') throw new RouteError('No route found');
+    throw new RouteError(`Routing service error (${res.status})`);
+  }
   return parseOsrm(await res.json());
 }
 

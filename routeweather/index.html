@@ -46,10 +46,10 @@ input[type=text],input[type=datetime-local]{width:100%;padding:12px;border-radiu
 
 <form class="card" id="form" autocomplete="off">
   <label for="from">From</label>
-  <input type="text" id="from" placeholder="Boise, ID">
+  <input type="text" id="from" placeholder="Boise, ID  (press Enter to search)">
   <ul class="sugg" id="from-sugg"></ul>
   <label for="to">To</label>
-  <input type="text" id="to" placeholder="Spokane, WA">
+  <input type="text" id="to" placeholder="Spokane, WA  (press Enter to search)">
   <ul class="sugg" id="to-sugg"></ul>
   <label for="depart">Leave</label>
   <input type="datetime-local" id="depart">
@@ -102,7 +102,7 @@ try {
   if (last?.from && last?.to) {
     picked.from = last.from; picked.to = last.to;
     $('#from').value = last.from.name; $('#to').value = last.to.name;
-    if (last.depart) $('#depart').value = last.depart;
+    if (last.depart && new Date(last.depart).getTime() > Date.now()) $('#depart').value = last.depart;
   }
 } catch { /* ignore corrupt saved trip */ }
 
@@ -110,14 +110,16 @@ try {
 function setupPlace(key) {
   const input = $('#' + key);
   const box = $('#' + key + '-sugg');
-  let timer;
-  input.addEventListener('input', () => {
-    picked[key] = null;
-    clearTimeout(timer);
-    box.replaceChildren();
+  // Nominatim's usage policy forbids search-as-you-type, so search only on Enter or when leaving the field.
+  input.addEventListener('input', () => { picked[key] = null; box.replaceChildren(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  input.addEventListener('change', () => search());
+  let lastQuery = '';
+  const search = () => {
     const q = input.value.trim();
-    if (q.length < 3) return;
-    timer = setTimeout(async () => {
+    if (q.length < 3 || picked[key] || q === lastQuery) return;
+    lastQuery = q;
+    (async () => {
       try {
         const places = await geocode(q);
         if (input.value.trim() !== q) return;
@@ -132,10 +134,11 @@ function setupPlace(key) {
           return li;
         }));
       } catch {
+        lastQuery = '';
         box.replaceChildren(el('li', null, 'Place search unavailable'));
       }
-    }, 500);
-  });
+    })();
+  };
 }
 setupPlace('from');
 setupPlace('to');

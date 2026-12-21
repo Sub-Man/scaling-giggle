@@ -61,3 +61,18 @@ test('Nominatim calls are spaced at least 1100 ms apart', async () => {
   await nameStop(1, 2, okJson(fx('nominatim-reverse.json')), spaced);
   assert.deepEqual(sleeps, [800]);
 });
+
+test('throttle keeps a steady 1100 ms cadence even when requests take time', async () => {
+  let t = 5e12;
+  const starts = [];
+  const slow = async () => { starts.push(t); t += 300; return { ok: true, json: async () => fx('nominatim-reverse.json') }; };
+  const clock = { sleep: async (ms) => { t += ms; }, now: () => t };
+  const t0 = t;
+  for (let i = 0; i < 4; i++) await nameStop(1, 2, slow, clock);
+  assert.deepEqual(starts.map((x) => x - t0), [0, 1100, 2200, 3300]);
+});
+
+test('fetchRoute turns an HTTP 400 NoRoute body into "No route found"', async () => {
+  const noRoute = async () => ({ ok: false, status: 400, json: async () => ({ code: 'NoRoute', routes: [] }) });
+  await assert.rejects(() => fetchRoute({ lat: 1, lon: 2 }, { lat: 3, lon: 4 }, noRoute), (e) => e instanceof RouteError && /No route found/.test(e.message));
+});

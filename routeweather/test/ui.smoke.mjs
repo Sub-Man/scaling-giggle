@@ -36,7 +36,7 @@ const ALERTS = { features: [{ properties: { event: 'Winter Storm Warning', headl
   ends: new Date(Date.now() + 30 * 86400000).toISOString() } }] };
 
 const mocks = { osrm: 'ok', weather: 'ok', geo: 'ok' };
-const counts = { meteo: 0, osrm: 0 };
+const counts = { meteo: 0, osrm: 0, search: 0 };
 async function newPage(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.route(/nominatim\.openstreetmap\.org\/search/, (r) => {
@@ -56,6 +56,7 @@ async function newPage(browser) {
   page.on('request', (rq) => {
     if (/api\.open-meteo\.com/.test(rq.url())) counts.meteo++;
     if (/router\.project-osrm\.org/.test(rq.url())) counts.osrm++;
+    if (/nominatim\.openstreetmap\.org\/search/.test(rq.url())) counts.search++;
   });
   page.on('pageerror', (e) => { throw e; });
   return page;
@@ -63,6 +64,7 @@ async function newPage(browser) {
 
 async function pick(page, id, text) {
   await page.fill(`#${id}`, text);
+  await page.press(`#${id}`, 'Enter');
   await page.locator(`#${id}-sugg li`).first().click({ timeout: 8000 });
 }
 const depart = (daysAhead) => {
@@ -82,6 +84,25 @@ async function planTrip(page, daysAhead = 2) {
 const arrivals = (page) => page.locator('#results .stop').evaluateAll((els) => els.map((e) => Number(e.dataset.arrivalMs)));
 
 const tests = {
+  async 'typing alone does not query Nominatim'(page) {
+    await page.goto(BASE);
+    await page.fill('#from', 'Boise, Idaho');
+    await page.waitForTimeout(1500);
+    assert.equal(counts.search, 0);
+  },
+
+  async 'a saved departure in the past is not restored'(page) {
+    await page.addInitScript(() => localStorage.setItem('routeweather:last', JSON.stringify({
+      from: { name: 'Boise, Ada County, Idaho, United States', lat: 43.6, lon: -116.2 },
+      to: { name: 'Ontario, Malheur County, Oregon, United States', lat: 44.0, lon: -117.4 },
+      depart: '2020-01-01T08:00' })));
+    await page.goto(BASE);
+    assert.match(await page.inputValue('#from'), /^Boise/);
+    const v = await page.inputValue('#depart');
+    assert.notEqual(v, '2020-01-01T08:00');
+    assert.ok(new Date(v).getTime() > Date.now());
+  },
+
   async 'plan a trip end to end'(page) {
     await page.goto(BASE);
     await planTrip(page);
@@ -156,6 +177,7 @@ const tests = {
     mocks.geo = 'empty';
     await page.goto(BASE);
     await page.fill('#from', 'Zzzzqq');
+    await page.press('#from', 'Enter');
     await page.waitForFunction(() => /No matches/.test(document.querySelector('#from-sugg').textContent), null, { timeout: 8000 });
   },
 };
@@ -164,6 +186,7 @@ const browser = await chromium.launch();
 let failed = false;
 for (const [name, fn] of Object.entries(tests)) {
   Object.assign(mocks, { osrm: 'ok', weather: 'ok', geo: 'ok' });
+  counts.search = 0;
   const page = await newPage(browser);
   try {
     await fn(page);
