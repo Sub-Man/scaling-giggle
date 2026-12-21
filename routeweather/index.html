@@ -18,6 +18,7 @@ label{display:block;color:var(--mute);font-size:14px;margin-top:10px}
 label:first-child{margin-top:0}
 button{display:block;width:100%;padding:16px;border-radius:14px;border:0;background:var(--ink);color:var(--bg);font:600 18px system-ui;text-align:center;cursor:pointer;margin-top:14px}
 button:disabled{opacity:.5}
+input[type=range]{width:100%;margin-top:8px}
 input[type=text],input[type=datetime-local]{width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:16px system-ui;margin-top:4px}
 .sugg{list-style:none;margin:4px 0 0;padding:0}
 .sugg li{padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-top:4px;cursor:pointer;font-size:15px}
@@ -57,6 +58,10 @@ input[type=text],input[type=datetime-local]{width:100%;padding:12px;border-radiu
 </form>
 
 <div id="out" hidden>
+  <div class="card">
+    <label for="shift">Shift departure: <span id="shift-label">0 h</span></label>
+    <input type="range" id="shift" min="-12" max="72" step="1" value="0">
+  </div>
   <div class="card" id="results"></div>
   <div id="statuses"></div>
   <p class="hint">Arrival times are estimated from road type, not posted limits. Forecasts past about 7 days are rough.</p>
@@ -90,6 +95,17 @@ let trip = null; // { route, stops, names, forecasts, alerts, roads, statuses }
   $('#depart').value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 })();
 
+// ---- remember the last trip ----
+const KEY = 'routeweather:last';
+try {
+  const last = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+  if (last?.from && last?.to) {
+    picked.from = last.from; picked.to = last.to;
+    $('#from').value = last.from.name; $('#to').value = last.to.name;
+    if (last.depart) $('#depart').value = last.depart;
+  }
+} catch { /* ignore corrupt saved trip */ }
+
 // ---- place autocomplete ----
 function setupPlace(key) {
   const input = $('#' + key);
@@ -105,6 +121,7 @@ function setupPlace(key) {
       try {
         const places = await geocode(q);
         if (input.value.trim() !== q) return;
+        if (!places.length) { box.replaceChildren(el('li', 'nomatch', 'No matches')); return; }
         box.replaceChildren(...places.map((p) => {
           const li = el('li', null, p.name);
           li.addEventListener('click', () => {
@@ -138,7 +155,7 @@ function status(source, text, bad = false) {
 
 // ---- render from cached trip data and the current departure ----
 function render() {
-  const departMs = new Date($('#depart').value).getTime();
+  const departMs = new Date($('#depart').value).getTime() + Number($('#shift').value) * 3600000;
   const total = trip.stops.at(-1);
   const results = $('#results');
   results.replaceChildren();
@@ -166,7 +183,7 @@ function render() {
       line.append(el('span', 'temp', `${Math.round(reading.tempF)}°F`));
       line.append(el('span', 'summary', `${reading.summary} · wind ${Math.round(reading.windMph)} mph`));
     } else {
-      line.append(el('span', 'summary', forecast || conf === 'unavailable' ? 'Forecast unavailable' : 'Weather not loaded'));
+      line.append(el('span', 'summary', 'Forecast unavailable'));
     }
     line.append(el('span', `conf conf-${conf}`, conf === 'unavailable' ? 'unavailable' : conf));
     body.append(line);
@@ -224,15 +241,27 @@ async function plan(e) {
     if (roads.status !== 'not-configured') status('roads', roads.status === 'ok' ? 'Road conditions: ok' : 'Road conditions: unavailable', roads.status !== 'ok');
 
     msg.textContent = '';
+    localStorage.setItem(KEY, JSON.stringify({ from: picked.from, to: picked.to, depart: $('#depart').value }));
     $('#out').hidden = false;
     render();
   } catch (err) {
-    msg.textContent = err instanceof RouteError ? err.message : 'Something went wrong planning the trip.';
+    msg.textContent = err instanceof RouteError
+      ? (err.message === 'No route found' ? 'No driving route found between those places.' : err.message)
+      : 'Something went wrong planning the trip.';
   } finally {
     $('#go').disabled = false;
   }
 }
 $('#form').addEventListener('submit', plan);
+
+// Re-time cached stops when the departure changes; no new network requests.
+function retime() {
+  const h = Number($('#shift').value);
+  $('#shift-label').textContent = `${h > 0 ? '+' : ''}${h} h`;
+  if (trip) render();
+}
+$('#shift').addEventListener('input', retime);
+$('#depart').addEventListener('change', retime);
 </script>
 </body>
 </html>

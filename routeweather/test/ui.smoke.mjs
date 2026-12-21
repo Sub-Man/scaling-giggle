@@ -36,6 +36,7 @@ const ALERTS = { features: [{ properties: { event: 'Winter Storm Warning', headl
   ends: new Date(Date.now() + 30 * 86400000).toISOString() } }] };
 
 const mocks = { osrm: 'ok', weather: 'ok', geo: 'ok' };
+const counts = { meteo: 0, osrm: 0 };
 async function newPage(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.route(/nominatim\.openstreetmap\.org\/search/, (r) => {
@@ -52,6 +53,10 @@ async function newPage(browser) {
   await page.route(/api\.open-meteo\.com/, (r) =>
     mocks.weather === '429' ? json(r, { error: true }, 429) : json(r, openMeteo()));
   await page.route(/api\.weather\.gov/, (r) => json(r, ALERTS));
+  page.on('request', (rq) => {
+    if (/api\.open-meteo\.com/.test(rq.url())) counts.meteo++;
+    if (/router\.project-osrm\.org/.test(rq.url())) counts.osrm++;
+  });
   page.on('pageerror', (e) => { throw e; });
   return page;
 }
@@ -67,36 +72,108 @@ const depart = (daysAhead) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
-const browser = await chromium.launch();
-let failed = false;
-try {
-  // --- plan a trip end to end ---
-  const page = await newPage(browser);
-  await page.goto(BASE);
+
+async function planTrip(page, daysAhead = 2) {
   await pick(page, 'from', 'Boise');
   await pick(page, 'to', 'Ontario');
-  await page.fill('#depart', depart(2));
+  await page.fill('#depart', depart(daysAhead));
   await page.click('#go');
-  await page.locator('#results .stop').nth(2).waitFor({ timeout: 20000 });
-  await page.locator('#results .stop .temp').first().waitFor({ timeout: 10000 });
-  const rows = await page.locator('#results .stop').count();
-  assert.equal(rows, 3);
-  const ms = await page.locator('#results .stop').evaluateAll((els) => els.map((e) => Number(e.dataset.arrivalMs)));
-  assert.deepEqual([...ms].sort((a, b) => a - b), ms);
-  assert.equal(new Set(ms).size, 3);
-  for (const t of await page.locator('#results .conf').allTextContents()) assert.match(t, /firm|likely|rough|unavailable/);
-  assert.match(await page.locator('#results .flag').first().textContent(), /Snow/);
-  assert.match(await page.locator('#results').textContent(), /Winter Storm Warning/);
-  assert.match(await page.locator('#results').textContent(), /estimated/i);
-  assert.equal(await page.locator('[data-source=roads]').count(), 0);
-  assert.ok(await page.locator('[data-source=route]').count() === 1);
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
-  console.log('PASS: plan a trip end to end');
-} catch (e) {
-  failed = true;
-  console.error('FAIL:', e.message);
-} finally {
-  await browser.close();
-  server.kill();
 }
+const arrivals = (page) => page.locator('#results .stop').evaluateAll((els) => els.map((e) => Number(e.dataset.arrivalMs)));
+
+const tests = {
+  async 'plan a trip end to end'(page) {
+    await page.goto(BASE);
+    await planTrip(page);
+    await page.locator('#results .stop').nth(2).waitFor({ timeout: 20000 });
+    await page.locator('#results .stop .temp').first().waitFor({ timeout: 10000 });
+    assert.equal(await page.locator('#results .stop').count(), 3);
+    const ms = await arrivals(page);
+    assert.deepEqual([...ms].sort((a, b) => a - b), ms);
+    assert.equal(new Set(ms).size, 3);
+    for (const t of await page.locator('#results .conf').allTextContents()) assert.match(t, /firm|likely|rough|unavailable/);
+    assert.match(await page.locator('#results .flag').first().textContent(), /Snow/);
+    assert.match(await page.locator('#results').textContent(), /Winter Storm Warning/);
+    assert.match(await page.locator('#results').textContent(), /estimated/i);
+    assert.equal(await page.locator('[data-source=roads]').count(), 0);
+    assert.equal(await page.locator('[data-source=route]').count(), 1);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
+  },
+
+  async 'shifting departure re-times stops without new requests'(page) {
+    await page.goto(BASE);
+    await planTrip(page);
+    await page.locator('#results .stop .temp').first().waitFor({ timeout: 20000 });
+    const before = await arrivals(page);
+    const { meteo, osrm } = counts;
+    await page.locator('#shift').evaluate((el) => { el.value = '72'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(500);
+    const after = await arrivals(page);
+    assert.equal(after[0] - before[0], 72 * 3600000);
+    assert.deepEqual([counts.meteo, counts.osrm], [meteo, osrm]);
+    assert.match((await page.locator('#results .conf').first().textContent()), /likely/); // 2 d + 72 h = 5 d
+  },
+
+  async 'reload restores the last trip'(page) {
+    await page.goto(BASE);
+    await planTrip(page);
+    await page.locator('#results .stop .temp').first().waitFor({ timeout: 20000 });
+    const departValue = await page.inputValue('#depart');
+    await page.reload();
+    assert.match(await page.inputValue('#from'), /^Boise/);
+    assert.match(await page.inputValue('#to'), /^Ontario/);
+    assert.equal(await page.inputValue('#depart'), departValue);
+  },
+
+  async 'weather outage still shows times and places'(page) {
+    mocks.weather = '429';
+    await page.goto(BASE);
+    await planTrip(page);
+    await page.locator('#results .stop').nth(2).waitFor({ timeout: 20000 });
+    assert.match(await page.locator('#results .stop .summary').first().textContent(), /Forecast unavailable/);
+    assert.match(await page.locator('[data-source=weather]').textContent(), /failed/);
+    assert.match(await page.locator('#results .place').first().textContent(), /Boise/);
+    assert.match(await page.locator('[data-source=alerts]').textContent(), /ok/);
+  },
+
+  async 'no driving route shows a clear message'(page) {
+    mocks.osrm = 'noroute';
+    await page.goto(BASE);
+    await planTrip(page);
+    await page.waitForFunction(() => /No driving route found/.test(document.querySelector('#msg').textContent), null, { timeout: 15000 });
+    assert.equal(await page.locator('#results .stop').count(), 0);
+  },
+
+  async 'departure beyond 16 days is forecast unavailable'(page) {
+    await page.goto(BASE);
+    await planTrip(page, 20);
+    await page.locator('#results .stop').nth(2).waitFor({ timeout: 20000 });
+    for (const t of await page.locator('#results .conf').allTextContents()) assert.equal(t, 'unavailable');
+    for (const t of await page.locator('#results .summary').allTextContents()) assert.match(t, /Forecast unavailable/);
+  },
+
+  async 'place search with no matches says so'(page) {
+    mocks.geo = 'empty';
+    await page.goto(BASE);
+    await page.fill('#from', 'Zzzzqq');
+    await page.waitForFunction(() => /No matches/.test(document.querySelector('#from-sugg').textContent), null, { timeout: 8000 });
+  },
+};
+
+const browser = await chromium.launch();
+let failed = false;
+for (const [name, fn] of Object.entries(tests)) {
+  Object.assign(mocks, { osrm: 'ok', weather: 'ok', geo: 'ok' });
+  const page = await newPage(browser);
+  try {
+    await fn(page);
+    console.log('PASS:', name);
+  } catch (e) {
+    failed = true;
+    console.error('FAIL:', name, '-', e.message.split('\n')[0]);
+  }
+  await page.close();
+}
+await browser.close();
+server.kill();
 process.exit(failed ? 1 : 0);
