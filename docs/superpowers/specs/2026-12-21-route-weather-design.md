@@ -89,3 +89,13 @@ look, caching, Worker route/response shape, and per-state feed parsing.
 - Road feeds optional: app works without keys, showing "unavailable".
 - Departure slider and last-trip memory are in; saved trip lists are out.
 - Confidence cutoffs at 3 and 7 days.
+
+## Approved amendments (2026-12-21)
+Status: **approved by the user.**
+- The Cloudflare Worker and state road feeds are an **optional later add-on**.
+  The first version works with no account: the road section appears only once
+  a Worker URL is configured.
+- First version adds **NWS alerts** (api.weather.gov, no key, browser-callable)
+  per stop for US points: winter storm, ice, blowing snow and high-wind
+  warnings active at the arrival time.
+- Routing is free OSRM, as chosen.
