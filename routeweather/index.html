@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Route Weather</title>
+<meta name="claude:search" content="A phone-friendly road trip weather planner. Enter a start and end, pick a departure day and time up to 16 days out, and see the estimated arrival time, forecast and winter weather alerts at each stop along the drive.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#e2dfd6;--keep:#1f8a4c;--soon:#c27c0e;--toss:#c0392b;--unsure:#5b6b7a}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--card:#222220;--ink:#f1efe8;--mute:#a09e95;--line:#33322e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:16px max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main{max-width:560px;margin:0 auto}
+h1{font-size:24px;margin:4px 0 2px}
+p.sub{color:var(--mute);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+label{display:block;color:var(--mute);font-size:14px;margin-top:10px}
+label:first-child{margin-top:0}
+button{display:block;width:100%;padding:16px;border-radius:14px;border:0;background:var(--ink);color:var(--bg);font:600 18px system-ui;text-align:center;cursor:pointer;margin-top:14px}
+button:disabled{opacity:.5}
+input[type=text],input[type=datetime-local]{width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:16px system-ui;margin-top:4px}
+.sugg{list-style:none;margin:4px 0 0;padding:0}
+.sugg li{padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-top:4px;cursor:pointer;font-size:15px}
+.summary-bar{font-weight:600;margin-bottom:6px}
+.hint{color:var(--mute);font-size:14px;margin-top:8px}
+.stop{display:grid;grid-template-columns:84px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.stop:first-of-type{border-top:0}
+.time{font-weight:700}.time small{display:block;color:var(--mute);font-weight:400;font-size:13px}
+.place{font-weight:600}
+.temp{font-size:20px;font-weight:700;margin-right:8px}
+.conf{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute);margin-left:6px}
+.conf-firm{color:var(--keep);border-color:var(--keep)}.conf-likely{color:var(--soon);border-color:var(--soon)}.conf-rough{color:var(--toss);border-color:var(--toss)}
+.flag{display:block;font-weight:600;margin-top:4px}
+.flag-1{color:var(--soon)}.flag-2{color:var(--toss)}
+.alert{display:block;font-size:14px;color:var(--toss);margin-top:2px}
+.status{font-size:13px;color:var(--mute);margin:4px 0 0}
+.status.bad{color:var(--toss)}
+#msg{color:var(--toss);margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Route Weather</h1>
+<p class="sub">See the forecast at each stop, at the time you'll get there.</p>
+
+<form class="card" id="form" autocomplete="off">
+  <label for="from">From</label>
+  <input type="text" id="from" placeholder="Boise, ID">
+  <ul class="sugg" id="from-sugg"></ul>
+  <label for="to">To</label>
+  <input type="text" id="to" placeholder="Spokane, WA">
+  <ul class="sugg" id="to-sugg"></ul>
+  <label for="depart">Leave</label>
+  <input type="datetime-local" id="depart">
+  <button type="submit" id="go">Plan trip</button>
+  <div id="msg"></div>
+</form>
+
+<div id="out" hidden>
+  <div class="card" id="results"></div>
+  <div id="statuses"></div>
+  <p class="hint">Arrival times are estimated from road type, not posted limits. Forecasts past about 7 days are rough.</p>
+</div>
+</main>
+
+<script type="module">
+import { geocode, fetchRoute, nameStop, RouteError } from './lib/route.js';
+import { sampleStops } from './lib/stops.js';
+import { fetchStopWeather, pickHour, warningFlags, confidenceLabel } from './lib/weather.js';
+import { fetchAlerts, alertsActiveAt } from './lib/alerts.js';
+import { fetchRoadEvents } from './lib/roads.js';
+import { WORKER_URL } from './config.js';
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+
+const picked = { from: null, to: null };
+let trip = null; // { route, stops, names, forecasts, alerts, roads, statuses }
+
+// ---- default departure: tomorrow 8:00, device time zone ----
+(() => {
+  const d = new Date(Date.now() + 86400000);
+  d.setHours(8, 0, 0, 0);
+  const p = (n) => String(n).padStart(2, '0');
+  $('#depart').value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+})();
+
+// ---- place autocomplete ----
+function setupPlace(key) {
+  const input = $('#' + key);
+  const box = $('#' + key + '-sugg');
+  let timer;
+  input.addEventListener('input', () => {
+    picked[key] = null;
+    clearTimeout(timer);
+    box.replaceChildren();
+    const q = input.value.trim();
+    if (q.length < 3) return;
+    timer = setTimeout(async () => {
+      try {
+        const places = await geocode(q);
+        if (input.value.trim() !== q) return;
+        box.replaceChildren(...places.map((p) => {
+          const li = el('li', null, p.name);
+          li.addEventListener('click', () => {
+            picked[key] = p;
+            input.value = p.name;
+            box.replaceChildren();
+          });
+          return li;
+        }));
+      } catch {
+        box.replaceChildren(el('li', null, 'Place search unavailable'));
+      }
+    }, 500);
+  });
+}
+setupPlace('from');
+setupPlace('to');
+
+// ---- formatting ----
+const short = (name) => name.split(',')[0];
+const fmtTime = (ms, tz) => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }).format(ms);
+const fmtDay = (ms, tz) => new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz }).format(ms);
+const fmtDuration = (s) => `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} m`;
+
+function status(source, text, bad = false) {
+  let n = document.querySelector(`.status[data-source=${source}]`);
+  if (!n) { n = el('p', 'status'); n.dataset.source = source; $('#statuses').append(n); }
+  n.textContent = text;
+  n.classList.toggle('bad', bad);
+}
+
+// ---- render from cached trip data and the current departure ----
+function render() {
+  const departMs = new Date($('#depart').value).getTime();
+  const total = trip.stops.at(-1);
+  const results = $('#results');
+  results.replaceChildren();
+  const bar = el('div', 'summary-bar',
+    `Drive ${fmtDuration(total.secondsFromStart)} · ${Math.round(total.milesFromStart)} mi (estimated)`);
+  results.append(bar);
+  const now = Date.now();
+
+  trip.stops.forEach((stop, i) => {
+    const arrivalMs = departMs + stop.secondsFromStart * 1000;
+    const forecast = trip.forecasts[i];
+    const tz = forecast?.timezone;
+    const row = el('div', 'stop');
+    row.dataset.arrivalMs = String(arrivalMs);
+
+    const time = el('div', 'time', fmtTime(arrivalMs, tz));
+    time.append(el('small', null, fmtDay(arrivalMs, tz)));
+    const body = el('div', 'body');
+    body.append(el('div', 'place', trip.names[i]));
+
+    const conf = confidenceLabel(arrivalMs, now);
+    const reading = forecast && conf !== 'unavailable' ? pickHour(forecast, arrivalMs) : null;
+    const line = el('div');
+    if (reading) {
+      line.append(el('span', 'temp', `${Math.round(reading.tempF)}°F`));
+      line.append(el('span', 'summary', `${reading.summary} · wind ${Math.round(reading.windMph)} mph`));
+    } else {
+      line.append(el('span', 'summary', forecast || conf === 'unavailable' ? 'Forecast unavailable' : 'Weather not loaded'));
+    }
+    line.append(el('span', `conf conf-${conf}`, conf === 'unavailable' ? 'unavailable' : conf));
+    body.append(line);
+
+    if (reading) {
+      const { level, reasons } = warningFlags(reading);
+      if (level > 0) body.append(el('span', `flag flag-${level}`, `⚠ ${reasons.join(', ')}`));
+    }
+    const feed = trip.alerts[i];
+    if (feed) for (const a of alertsActiveAt(feed, arrivalMs)) body.append(el('span', 'alert', a.headline && a.headline !== a.event ? `${a.event} — ${a.headline}` : a.event));
+    for (const ev of trip.roads.events.filter((e) => e.stopIndex === i)) body.append(el('span', 'alert', `${ev.state}: ${ev.text}`));
+
+    row.append(time, body);
+    results.append(row);
+  });
+}
+
+// ---- plan a trip ----
+async function plan(e) {
+  e.preventDefault();
+  const msg = $('#msg');
+  msg.textContent = '';
+  if (!picked.from || !picked.to) { msg.textContent = 'Pick a start and an end from the suggestions.'; return; }
+  const departMs = new Date($('#depart').value).getTime();
+  if (Number.isNaN(departMs)) { msg.textContent = 'Choose a departure date and time.'; return; }
+
+  $('#go').disabled = true;
+  $('#statuses').replaceChildren();
+  $('#out').hidden = true;
+  try {
+    msg.textContent = 'Finding route…';
+    const route = await fetchRoute(picked.from, picked.to);
+    const stops = sampleStops(route, departMs);
+    status('route', 'Route: ok (estimated)');
+
+    const names = [];
+    for (let i = 0; i < stops.length; i++) {
+      if (i === 0) names.push(short(picked.from.name));
+      else if (i === stops.length - 1) names.push(short(picked.to.name));
+      else { msg.textContent = 'Naming stops…'; names.push(await nameStop(stops[i].lat, stops[i].lon)); }
+    }
+
+    msg.textContent = 'Getting forecasts…';
+    const [wx, nws, roads] = await Promise.all([
+      Promise.allSettled(stops.map((s) => fetchStopWeather(s))),
+      Promise.allSettled(stops.map((s) => fetchAlerts(s))),
+      WORKER_URL ? fetchRoadEvents(WORKER_URL, stops) : Promise.resolve({ status: 'not-configured', events: [] }),
+    ]);
+    const val = (r) => (r.status === 'fulfilled' ? r.value : null);
+    trip = { route, stops, names, forecasts: wx.map(val), alerts: nws.map(val), roads };
+
+    const bad = (arr) => arr.filter((r) => r.status === 'rejected').length;
+    status('weather', bad(wx) ? `Weather: ${bad(wx)} of ${wx.length} stops failed` : 'Weather: ok', bad(wx) > 0);
+    status('alerts', bad(nws) ? `Alerts: ${bad(nws)} of ${nws.length} stops failed` : 'Alerts: ok', bad(nws) > 0);
+    if (roads.status !== 'not-configured') status('roads', roads.status === 'ok' ? 'Road conditions: ok' : 'Road conditions: unavailable', roads.status !== 'ok');
+
+    msg.textContent = '';
+    $('#out').hidden = false;
+    render();
+  } catch (err) {
+    msg.textContent = err instanceof RouteError ? err.message : 'Something went wrong planning the trip.';
+  } finally {
+    $('#go').disabled = false;
+  }
+}
+$('#form').addEventListener('submit', plan);
+</script>
+</body>
+</html>
