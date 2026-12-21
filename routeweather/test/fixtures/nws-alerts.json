@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "properties": { "event": "Winter Storm Warning", "headline": "Winter Storm Warning issued Dec 26 for Blue Mountains", "severity": "Severe",
+      "effective": "2026-12-26T09:00:00-08:00", "onset": "2026-12-27T00:00:00-08:00", "ends": "2026-12-28T12:00:00-08:00", "expires": "2026-12-27T06:00:00-08:00" } },
+    { "properties": { "event": "Flood Watch", "headline": "Flood Watch", "severity": "Moderate",
+      "effective": "2026-12-26T09:00:00-08:00", "onset": "2026-12-27T00:00:00-08:00", "ends": "2026-12-28T12:00:00-08:00", "expires": "2026-12-28T12:00:00-08:00" } },
+    { "properties": { "event": "High Wind Warning", "headline": "High Wind Warning", "severity": "Severe",
+      "effective": "2026-12-18T09:00:00-08:00", "onset": null, "ends": null, "expires": "2026-12-20T00:00:00-08:00" } },
+    { "properties": { "event": "Wind Advisory", "headline": "Wind Advisory (no onset/ends, uses effective/expires)", "severity": "Minor",
+      "effective": "2026-12-27T00:00:00-08:00", "onset": null, "ends": null, "expires": "2026-12-28T00:00:00-08:00" } }
+  ]
+}
