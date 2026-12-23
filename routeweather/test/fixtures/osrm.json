@@ -1,0 +1,4 @@
+{ "code": "Ok", "routes": [ { "duration": 3600, "distance": 80000, "legs": [ { "steps": [
+  { "duration": 1800, "distance": 40000, "geometry": { "type": "LineString", "coordinates": [[-116.2,43.6],[-116.5,43.8],[-117.0,44.0]] } },
+  { "duration": 1800, "distance": 40000, "geometry": { "type": "LineString", "coordinates": [[-117.0,44.0],[-117.5,44.3],[-118.0,44.5]] } }
+] } ] } ] }

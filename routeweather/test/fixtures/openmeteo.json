@@ -1,0 +1,12 @@
+{
+  "latitude": 45.32, "longitude": -118.09, "timezone": "America/Los_Angeles", "utc_offset_seconds": -28800,
+  "hourly": {
+    "time": ["2026-12-27T08:00","2026-12-27T09:00","2026-12-27T10:00","2026-12-27T11:00","2026-12-27T12:00","2026-12-27T13:00"],
+    "temperature_2m": [20, 22, 24, 26, 27, 28],
+    "precipitation_probability": [10, 30, 60, 80, 70, 40],
+    "snowfall": [0, 0, 0.05, 0.25, 0.1, 0],
+    "weather_code": [3, 3, 71, 73, 71, 3],
+    "wind_speed_10m": [8, 10, 12, 15, 14, 9],
+    "wind_gusts_10m": [14, 18, 22, 31, 27, 16]
+  }
+}

@@ -1,0 +1,36 @@
+name: Deploy Route Weather to GitHub Pages
+
+on:
+  push:
+    branches: [claude/happy-fermat-adcgc8, main]
+    paths: ['routeweather/**', '.github/workflows/route-weather-pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the app files (tests and docs stay out of the site)
+        run: |
+          mkdir _site
+          cp routeweather/index.html routeweather/config.js _site/
+          cp -r routeweather/lib _site/lib
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
