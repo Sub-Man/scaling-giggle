@@ -13,7 +13,14 @@ The page uses ES modules, so it must be served over HTTP; opening `index.html` f
 
 ## Use it on your phone
 
-Host the `routeweather/` folder anywhere static, for example GitHub Pages from this repository (Settings → Pages), then open the page URL on your phone. No account or key is needed for anything below.
+The repo includes a workflow (`.github/workflows/route-weather-pages.yml`) that publishes the app to GitHub Pages. One-time setup:
+
+1. Merge this branch into the repository's default branch.
+2. In the repo on GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. Open the **Actions** tab, pick *Deploy Route Weather to GitHub Pages*, and run it (it also runs on every later change to `routeweather/`).
+4. The page address is `https://<your-github-name>.github.io/scaling-giggle/`. Open it on your phone and use Share → Add to Home Screen.
+
+No account other than GitHub is needed, and nothing here uses a key. The site is public, so anyone with the link can open it.
 
 ## What is estimated
 
